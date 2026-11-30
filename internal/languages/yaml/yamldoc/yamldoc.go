@@ -50,7 +50,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	yaml "go.yaml.in/yaml/v3"
+	yaml "go.yaml.in/yaml/v4"
 
 	"github.com/magicdrive/ark/internal/languages/internal/declname"
 )

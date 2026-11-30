@@ -50,7 +50,7 @@ import (
 	"regexp"
 	"strings"
 
-	yaml "go.yaml.in/yaml/v3"
+	yaml "go.yaml.in/yaml/v4"
 
 	"github.com/magicdrive/ark/internal/languages/yaml/yamldoc"
 	"github.com/magicdrive/ark/internal/reference"
