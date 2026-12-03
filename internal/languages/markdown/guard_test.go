@@ -4,15 +4,15 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 // TestGuard_LeavesDocumentsAlone: the guard rewrites nothing of a written
@@ -127,9 +127,9 @@ func tableRow(n int, cell string) string { return "|" + strings.Repeat(cell+"|",
 func tablesOf(src string) []int {
 	g := guard([]byte(src))
 	var out []int
-	_ = ast.Walk(md.Parser().Parse(text.NewReader(g.src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(md.Parse(g.src), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if t, ok := n.(*extast.Table); ok && entering {
-			out = append(out, len(t.Alignments))
+			out = append(out, t.FirstChild().ChildCount())
 		}
 		return ast.WalkContinue, nil
 	})
@@ -206,7 +206,7 @@ func TestGuard_TablePadding(t *testing.T) {
 // guard reads one, of the guard's columns, with the guard's cells in the
 // row (the others goldmark adds, with no text).
 func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
-	stock := goldmark.New(goldmark.WithExtensions(extension.Table))
+	stock := parser.New(parser.WithExtensions(extension.NewTableParser()))
 	heads := []string{"| a | b |", "a | b", "|a|b|c|", "a", "| a |", "|", "a\\|b | c", "`a\\|b` | c", "| a | b | c | d |", " | a | b | ", "a||b"}
 	delims := []string{"|---|---|", "--- | ---", "|:-|-:|:-:|", ":-", "-", "|-|", "--|--", "| - | - | - | - |", "-:|:-", " --- | --- ", "-||-", "-|-a", ":--:|", "- -|-", "-|-|-\t"}
 	rowsOf := []string{"| x | y |", "x", "", "|", "x | y | z | w", "x\\|y", "`x\\|y` | z", "|x|", "||", " x | y "}
@@ -220,7 +220,7 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				cols := delimiterColumns([]byte(d + "\n"))
 				guardTable := cols > 0 && rowCells([]byte(h+"\n"), cols+1) <= cols
 				var tables []*extast.Table
-				root := stock.Parser().Parse(text.NewReader([]byte(src)))
+				root := stock.Parse([]byte(src))
 				_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 					if t, ok := n.(*extast.Table); ok && entering {
 						tables = append(tables, t)
@@ -234,21 +234,32 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				if !guardTable {
 					continue
 				}
-				if len(tables[0].Alignments) != cols {
-					t.Errorf("%q: %d columns, goldmark %d", src, cols, len(tables[0].Alignments))
+				if tables[0].FirstChild().ChildCount() != cols {
+					t.Errorf("%q: %d columns, goldmark %d", src, cols, tables[0].FirstChild().ChildCount())
 				}
 				if r == "" {
 					continue // no row: goldmark reads the blank line as the table's end
 				}
-				body := tables[0].LastChild()
+				body, ok := tables[0].LastChild().(*extast.TableBody)
+				if !ok || body.ChildCount() != 1 {
+					t.Errorf("%q: expected one table body row", src)
+					continue
+				}
+				row, ok := body.FirstChild().(*extast.TableRow)
+				if !ok {
+					t.Errorf("%q: expected table row", src)
+					continue
+				}
 				real := 0
-				for c := body.FirstChild(); c != nil; c = c.NextSibling() {
-					if c.Lines().Len() > 0 {
+				for c := row.FirstChild(); c != nil; c = c.NextSibling() {
+					// v2 assigns a source position to real cells (including
+					// empty cells), but not to synthetic padding cells.
+					if c.Pos() >= len(h)+len(d)+2 {
 						real++
 					}
 				}
-				if got := rowCells([]byte(r+"\n"), cols); got != real || body.ChildCount() != cols {
-					t.Errorf("%q: row cells %d, goldmark %d of %d", src, got, real, body.ChildCount())
+				if got := rowCells([]byte(r+"\n"), cols); got != real || row.ChildCount() != cols {
+					t.Errorf("%q: row cells %d, goldmark %d of %d", src, got, real, row.ChildCount())
 				}
 			}
 		}
@@ -314,7 +325,7 @@ func TestGuard_Indentation(t *testing.T) {
 		b.WriteString(strings.Repeat("\t", i/2) + strings.Repeat(" ", 2*(i%2)) + "- [l](a.md)\n")
 	}
 	deepest := 0
-	_ = ast.Walk(md.Parser().Parse(text.NewReader(guard([]byte(b.String())).src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(md.Parse(guard([]byte(b.String())).src), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if _, ok := n.(*ast.ListItem); ok && entering {
 			d := 0
 			for p := n; p != nil; p = p.Parent() {
@@ -359,4 +370,70 @@ func outline(depth int) string {
 		b.WriteString(strings.Repeat("    ", i) + "- [item](a.md)\n")
 	}
 	return b.String()
+}
+
+// TestGuard_ExtensionOptions pins the upstream option layout relied on by
+// the block-only and guarded-table adapters.
+func TestGuard_ExtensionOptions(t *testing.T) {
+	cfg := &parser.Config{}
+	footnote := extension.NewFootnoteParser().ParserOptions(cfg)
+	table := extension.NewTableParser().ParserOptions(cfg)
+	for _, tc := range []struct {
+		name    string
+		options []parser.Option
+		want    []string
+	}{
+		{"footnote", footnote, []string{"withBlockParsers", "withInlineParsers"}},
+		{"table", table, []string{"withParagraphTransformers", "withASTTransformers"}},
+	} {
+		if len(tc.options) != len(tc.want) {
+			t.Fatalf("%s: got %d options, want %d", tc.name, len(tc.options), len(tc.want))
+		}
+		for i, opt := range tc.options {
+			if got := reflect.TypeOf(opt).Elem().Name(); got != tc.want[i] {
+				t.Errorf("%s option %d: got %s, want %s", tc.name, i, got, tc.want[i])
+			}
+		}
+	}
+}
+
+// TestGuard_InlineCost64Bit exercises a cost above MaxInt32 without
+// invoking the expensive inline parser on the original input.
+func TestGuard_InlineCost64Bit(t *testing.T) {
+	src := []byte(strings.Repeat("*a", 50000))
+	g := guard(src)
+	if g.total != 5000000000 || g.maxBlock != g.total {
+		t.Fatalf("cost: total %d, max %d", g.total, g.maxBlock)
+	}
+	if g.inline.n != 1 || bytes.Contains(g.src, []byte("*")) {
+		t.Fatal("over-budget inline delimiters were not removed")
+	}
+}
+
+// TestGuard_InlineBlockCoverage checks the source-bearing blocks used by
+// goldmark's inline pass, including paragraphs nested in containers.
+func TestGuard_InlineBlockCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"paragraph", "*a*\n", 1},
+		{"heading", "# *a*\n", 1},
+		{"setext", "*a*\n===\n", 1},
+		{"list", "- *a*\n", 1},
+		{"quote", "> *a*\n", 1},
+		{"footnote", "[^a]: *a*\n", 1},
+		{"table", "| *a* |\n| --- |\n| *b* |\n", 2},
+		{"fence", "```\n*a*\n```\n", 0},
+		{"html", "<div> *a* </div>\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte(tc.src)
+			got := blocks(guardBlocks.Parse(src), src)
+			if len(got) != tc.want {
+				t.Fatalf("costed blocks: got %d, want %d", len(got), tc.want)
+			}
+		})
+	}
 }

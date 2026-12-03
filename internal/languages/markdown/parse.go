@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -65,25 +64,28 @@ type doc struct {
 // its state is in the parser.Context of each parse.
 var md = newMarkdown()
 
-func newMarkdown() goldmark.Markdown {
-	inline := parser.DefaultInlineParsers()
-	for i, v := range inline {
-		if ip, ok := v.Value.(parser.InlineParser); ok && string(ip.Trigger()) == "![]" {
-			inline[i].Value = &linkEnds{ip}
-		}
-	}
-	// GFM's extensions (extension.GFM) but its tables, read through the
-	// cost guard's tableGuard (guard.go): the guard has already rewritten
-	// what it bounds, so it rewrites nothing more here. Not goldmark's table
-	// AST transformer: it only splits a code span at an escaped "|" for
-	// rendering, nothing Ark reads, and it scans the whole document's
-	// escapes for each such cell (quadratic: a 1 MiB file took minutes).
-	p := parser.NewParser(
-		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-		parser.WithInlineParsers(inline...),
+func newMarkdown() parser.Parser {
+	// Register CommonMark explicitly so the wrapped link parser and guarded
+	// table transformer are the only implementations at their priorities.
+	return parser.New(
+		parser.WithDefaultParsers(false),
+		parser.WithBlockParsers(commonMarkBlockParsers()...),
+		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](parser.NewCodeSpanParser(), 100),
+			util.Prioritized[parser.InlineParser](&linkEnds{parser.NewLinkParser()}, 200),
+			util.Prioritized[parser.InlineParser](parser.NewAutoLinkParser(), 300),
+			util.Prioritized[parser.InlineParser](parser.NewRawHTMLParser(), 400),
+			util.Prioritized[parser.InlineParser](parser.NewEmphasisParser(), 500),
+		),
 		parser.WithParagraphTransformers(paragraphTransformers()...),
+		parser.WithExtensions(
+			guardedTable{},
+			extension.NewLinkifyParser(),
+			extension.NewStrikethroughParser(),
+			extension.NewTaskListItemParser(),
+			extension.NewFootnoteParser(),
+		),
 	)
-	return goldmark.New(goldmark.WithParser(p), goldmark.WithExtensions(extension.Linkify, extension.Strikethrough, extension.TaskList, extension.Footnote))
 }
 
 var endsKey = parser.NewContextKey()
@@ -117,7 +119,7 @@ func (l *linkEnds) CloseBlock(parent ast.Node, block text.Reader, pc parser.Cont
 // document.
 func parse(src []byte) *doc {
 	pc := parser.NewContext()
-	root := md.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
+	root := md.Parse(src, parser.WithContext(pc))
 	ends, _ := pc.Get(endsKey).(map[ast.Node]int)
 	d := &doc{}
 	if st, ok := pc.Get(tableGuardKey).(*tableGuardState); ok {
@@ -131,31 +133,32 @@ func parse(src []byte) *doc {
 		case *ast.Heading:
 			d.headings = append(d.headings, readHeading(n, src))
 		case *ast.Link:
-			d.addLink(n, src, ends, string(n.Destination), false)
+			d.addLink(n, src, ends, n.Destination.Value(src), false)
 		case *ast.Image:
-			d.addLink(n, src, ends, string(n.Destination), true)
+			d.addLink(n, src, ends, n.Destination.Value(src), true)
 			// An image's description is its alt text: no link it holds is
 			// one (CommonMark renders it as plain text).
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			start, end := segmentsSpan(n, src)
 			if start >= 0 {
-				d.links = append(d.links, link{start: start, end: end, dest: string(n.URL(src)), auto: true})
+				d.links = append(d.links, link{start: start, end: end, dest: n.Destination.Value(src), auto: true})
 			}
-		case *ast.FencedCodeBlock:
-			d.codes = append(d.codes, readCode(n, src))
-			return ast.WalkSkipChildren, nil
 		case *ast.CodeBlock:
+			if n.CodeBlockKind == ast.CodeBlockKindFenced {
+				d.codes = append(d.codes, readCode(n, src))
+			}
 			return ast.WalkSkipChildren, nil
 		case *ast.HTMLBlock:
-			d.htmlIDs(n.Lines(), src)
-			if n.HasClosure() {
-				segs := text.NewSegments()
-				segs.Append(n.ClosureLine)
-				d.htmlIDs(segs, src)
-			}
+			d.htmlIDs(n.Value.Segments(), src)
 		case *ast.RawHTML:
-			d.htmlIDs(n.Segments, src)
+			if !n.Value.IsOwned() {
+				var segments []text.Segment
+				for _, idx := range n.Value.Indices() {
+					segments = append(segments, text.Segment{Start: idx.Start, Stop: idx.Stop})
+				}
+				d.htmlIDs(segments, src)
+			}
 		}
 		return ast.WalkContinue, nil
 	})
@@ -178,9 +181,9 @@ func (d *doc) addLink(n ast.Node, src []byte, ends map[ast.Node]int, dest string
 // text lines and underline.
 func readHeading(h *ast.Heading, src []byte) heading {
 	start := h.Pos()
-	lines := h.Lines()
-	if start < 0 && lines.Len() > 0 {
-		start = lines.At(0).Start
+	lines := h.Source()
+	if start < 0 && len(lines) > 0 {
+		start = lines[0].Start
 	}
 	start = clamp(start, len(src))
 	_, nested := h.Parent().(*ast.Document)
@@ -192,8 +195,8 @@ func readHeading(h *ast.Heading, src []byte) heading {
 	}
 	// A setext heading ends with its underline, the line after its text.
 	last := start
-	if lines.Len() > 0 {
-		last = clamp(lines.At(lines.Len()-1).Stop, len(src))
+	if len(lines) > 0 {
+		last = clamp(lines[len(lines)-1].Stop, len(src))
 	}
 	end := lineEnd(src, last)
 	if next := nextLine(src, last); next < len(src) {
@@ -233,36 +236,15 @@ func headingText(h ast.Node, src []byte) string {
 		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 			switch c := c.(type) {
 			case *ast.Text:
-				v := c.Segment.Value(src)
-				if c.IsRaw() {
-					b.Write(v)
-				} else {
-					b.Write(inlineText(v))
-				}
+				b.WriteString(c.Value.Value(src))
 				if c.SoftLineBreak() || c.HardLineBreak() {
 					b.WriteByte('\n')
 				}
-			case *ast.String:
-				if c.IsCode() || c.IsRaw() {
-					b.Write(c.Value)
-				} else {
-					b.Write(inlineText(c.Value))
-				}
 			case *ast.CodeSpan:
-				for t := c.FirstChild(); t != nil; t = t.NextSibling() {
-					switch t := t.(type) {
-					case *ast.Text:
-						v := t.Segment.Value(src)
-						// A line ending in a code span is a space (CommonMark 6.1).
-						v = bytes.ReplaceAll(bytes.ReplaceAll(v, []byte("\r\n"), []byte(" ")), []byte("\n"), []byte(" "))
-						b.Write(v)
-					case *ast.String:
-						b.Write(t.Value)
-					}
-				}
+				b.WriteString(c.Value.Value(src))
 			case *ast.AutoLink:
-				b.Write(c.Label(src))
-			case *ast.Image, *ast.RawHTML, *extast.FootnoteLink:
+				b.WriteString(c.Label.Value(src))
+			case *ast.Image, *ast.RawHTML, *extast.FootnoteReference:
 				// No text content of their own: an <img>, a tag; a footnote
 				// reference renders as its number, which GitHub's anchor
 				// rule reads — but its number depends on the whole file.
@@ -276,37 +258,25 @@ func headingText(h ast.Node, src []byte) string {
 	return b.String()
 }
 
-// inlineText resolves what CommonMark resolves in text: backslash escapes,
-// entity and numeric character references.
-func inlineText(v []byte) []byte {
-	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(v)))
-}
-
 // readCode locates a fenced code block: its opening fence line to its
 // closing fence line (to its last line when the block closes with its
 // container or the document), and its language.
-func readCode(c *ast.FencedCodeBlock, src []byte) codeBlock {
+func readCode(c *ast.CodeBlock, src []byte) codeBlock {
 	start := c.Pos()
-	lines := c.Lines()
-	if c.Info != nil && (start < 0 || start > c.Info.Segment.Start) {
-		start = c.Info.Segment.Start
+	lines := c.Value.Segments()
+	if idx := c.Info.Index(); !c.Info.IsOwned() && idx.Stop > idx.Start && (start < 0 || start > idx.Start) {
+		start = idx.Start
 	}
-	if start < 0 && lines.Len() > 0 {
-		start = lines.At(0).Start
+	if start < 0 && len(lines) > 0 {
+		start = lines[0].Start
 	}
 	start = lineStart(src, clamp(start, len(src)))
 	out := codeBlock{start: start}
-	if c.Info != nil {
-		info := c.Info.Segment.Value(src)
-		if i := bytes.IndexAny(info, " \t"); i >= 0 {
-			info = info[:i]
-		}
-		out.lang = string(inlineText(info))
-	}
+	out.lang, _ = c.Language(src)
 	fence := fenceOf(src[start:])
 	last := lineEnd(src, start) // the opening fence line
-	if lines.Len() > 0 {
-		last = lineEnd(src, clamp(lines.At(lines.Len()-1).Start, len(src)))
+	if len(lines) > 0 {
+		last = lineEnd(src, clamp(lines[len(lines)-1].Start, len(src)))
 	}
 	end := last
 	if next := nextLine(src, last); fence != "" && next < len(src) {
@@ -349,9 +319,9 @@ func closes(line []byte, fence string) bool {
 // htmlIDs states the id attributes (and <a name>) of raw HTML's start tags.
 // Each segment is tokenized on its own: an attribute is stated only where
 // one segment holds its whole tag, so its position is its bytes'.
-func (d *doc) htmlIDs(segs *text.Segments, src []byte) {
-	for i := 0; i < segs.Len(); i++ {
-		s := segs.At(i)
+func (d *doc) htmlIDs(segs []text.Segment, src []byte) {
+	for i := 0; i < len(segs); i++ {
+		s := segs[i]
 		start, stop := clamp(s.Start, len(src)), clamp(s.Stop, len(src))
 		if start >= stop {
 			continue
@@ -391,7 +361,7 @@ func segmentsSpan(n *ast.AutoLink, src []byte) (int, int) {
 	if start < 0 || start >= len(src) {
 		return -1, -1
 	}
-	label := n.Label(src)
+	label := n.Label.Bytes(src)
 	if src[start] == '<' {
 		return start, clamp(start+len(label)+2, len(src)) // <url>
 	}

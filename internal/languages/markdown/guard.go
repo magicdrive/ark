@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 // The cost guard. goldmark's time (and memory) grows faster than its input
@@ -77,7 +76,7 @@ type guarded struct {
 	tables     tableGuardState
 	inline     rewrite
 
-	maxBlock, total int // the costliest block's and the file's inline cost, before any rewrite
+	maxBlock, total int64 // the costliest block's and the file's inline cost, before any rewrite
 }
 
 type rewrite struct {
@@ -104,30 +103,50 @@ func (r *rewrite) merge(o rewrite) {
 
 // blockParsers are the block parsers of goldmark's reading of a document
 // (parse.go): CommonMark's and the footnote definitions'.
-func blockParsers() []util.PrioritizedValue {
-	return append(parser.DefaultBlockParsers(), util.Prioritized(extension.NewFootnoteBlockParser(), 999))
+func commonMarkBlockParsers() []util.PrioritizedValue[parser.BlockParser] {
+	return []util.PrioritizedValue[parser.BlockParser]{
+		util.Prioritized[parser.BlockParser](parser.NewSetextHeadingParser(), 100),
+		util.Prioritized[parser.BlockParser](parser.NewThematicBreakParser(), 200),
+		util.Prioritized[parser.BlockParser](parser.NewListParser(), 300),
+		util.Prioritized[parser.BlockParser](parser.NewListItemParser(), 400),
+		util.Prioritized[parser.BlockParser](parser.NewCodeBlockParser(), 500),
+		util.Prioritized[parser.BlockParser](parser.NewATXHeadingParser(), 600),
+		util.Prioritized[parser.BlockParser](parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized[parser.BlockParser](parser.NewBlockquoteParser(), 800),
+		util.Prioritized[parser.BlockParser](parser.NewHTMLBlockParser(), 900),
+		util.Prioritized[parser.BlockParser](parser.NewParagraphParser(), 1000),
+	}
+}
+
+// footnoteBlocks registers only the block option of the upstream extension.
+type footnoteBlocks struct{}
+
+func (footnoteBlocks) ParserOptions(c *parser.Config) []parser.Option {
+	return extension.NewFootnoteParser().ParserOptions(c)[:1]
 }
 
 // paragraphTransformers are the paragraph transformers of goldmark's
-// reading of a document: the link reference definitions', then the
-// tables', behind tableGuard.
-func paragraphTransformers() []util.PrioritizedValue {
-	return append(parser.DefaultParagraphTransformers(), util.Prioritized(tableGuard{}, 200))
+// reading of a document: link reference definitions, then guarded tables.
+func paragraphTransformers() []util.PrioritizedValue[parser.ParagraphTransformer] {
+	return []util.PrioritizedValue[parser.ParagraphTransformer]{
+		util.Prioritized[parser.ParagraphTransformer](parser.LinkReferenceParagraphTransformer, 100),
+		util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 199),
+	}
 }
 
-// guardBlocks is the guard's parser: goldmark's reading of a document's
-// blocks, its definitions and tables (paragraphTransformers), with no
-// inline parsers, and definitionSplitter before the definitions are read.
-var guardBlocks = parser.NewParser(
-	parser.WithBlockParsers(blockParsers()...),
-	parser.WithParagraphTransformers(append(paragraphTransformers(), util.Prioritized(definitionSplitter{}, 50))...),
+// guardBlocks deliberately registers no inline parsers.
+var guardBlocks = parser.New(
+	parser.WithDefaultParsers(false),
+	parser.WithBlockParsers(commonMarkBlockParsers()...),
+	parser.WithExtensions(footnoteBlocks{}, guardedTable{}),
+	parser.WithParagraphTransformers(append(paragraphTransformers(), util.Prioritized[parser.ParagraphTransformer](definitionSplitter{}, 50))...),
 )
 
 // costed is a block whose inline content goldmark reads, and its cost.
 type costed struct {
-	segs  *text.Segments
+	segs  []text.Segment
 	start int
-	cost  int
+	cost  int64
 }
 
 // blocks returns the blocks of root whose inline content goldmark reads,
@@ -138,18 +157,19 @@ func blocks(root ast.Node, buf []byte) []costed {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
-		switch n.(type) {
-		case *ast.Paragraph, *ast.Heading, *ast.TextBlock, *extast.TableCell:
-		default:
+		// Match goldmark's inline pass: every block with source segments.
+		// Visit children even when the parent has source of its own.
+		block, ok := n.(ast.BlockNode)
+		if !ok {
 			return ast.WalkContinue, nil
 		}
-		segs := n.Lines()
-		if segs.Len() == 0 {
-			return ast.WalkSkipChildren, nil
+		segs := block.Source()
+		if len(segs) == 0 {
+			return ast.WalkContinue, nil
 		}
 		k, l := 0, 0
-		for i := 0; i < segs.Len(); i++ {
-			s := segs.At(i)
+		for i := 0; i < len(segs); i++ {
+			s := segs[i]
 			for _, c := range buf[clamp(s.Start, len(buf)):clamp(s.Stop, len(buf))] {
 				if isDelimiter(c) {
 					k++
@@ -158,9 +178,9 @@ func blocks(root ast.Node, buf []byte) []costed {
 			l += s.Stop - s.Start
 		}
 		if k > 0 {
-			out = append(out, costed{segs: segs, start: segs.At(0).Start, cost: k * l})
+			out = append(out, costed{segs: segs, start: segs[0].Start, cost: int64(k) * int64(l)})
 		}
-		return ast.WalkSkipChildren, nil
+		return ast.WalkContinue, nil
 	})
 	return out
 }
@@ -203,14 +223,14 @@ func guard(src []byte) guarded {
 	// definitions bounded and read, their tables bounded (both rewrite buf
 	// as goldmark reads it).
 	pc := parser.NewContext()
-	bs := blocks(guardBlocks.Parse(text.NewReader(buf), parser.WithContext(pc)), buf)
+	bs := blocks(guardBlocks.Parse(buf, parser.WithContext(pc)), buf)
 	if r, ok := pc.Get(definitionSplitterKey).(*rewrite); ok {
 		g.defs = *r
 	}
 	if st, ok := pc.Get(tableGuardKey).(*tableGuardState); ok {
 		g.tables = *st
 	}
-	total := 0
+	var total int64
 	for _, b := range bs {
 		total += b.cost
 		g.maxBlock = max(g.maxBlock, b.cost)
@@ -229,8 +249,8 @@ func guard(src []byte) guarded {
 			}
 			total -= b.cost
 			first, last := len(buf), 0
-			for i := 0; i < b.segs.Len(); i++ {
-				s := b.segs.At(i)
+			for i := 0; i < len(b.segs); i++ {
+				s := b.segs[i]
 				start, stop := clamp(s.Start, len(buf)), clamp(s.Stop, len(buf))
 				first, last = min(first, start), max(last, stop)
 				for j := start; j < stop; j++ {
@@ -363,11 +383,11 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 		pc.Set(definitionSplitterKey, r)
 	}
 	src := reader.Source()
-	segs := node.Lines()
+	segs := node.Source()
 	var cuts []int // the lines read as blank
 	defs, lines, leading := 0, 0, false
-	for i := 0; i < segs.Len(); i++ {
-		s := segs.At(i)
+	for i := 0; i < len(segs); i++ {
+		s := segs[i]
 		start, stop := clamp(s.Start, len(src)), clamp(s.Stop, len(src))
 		j := start
 		for j < stop && (src[j] == ' ' || src[j] == '\t') {
@@ -396,7 +416,7 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 	if len(cuts) == 0 {
 		return
 	}
-	all := segs.Sliced(0, segs.Len())
+	all := segs
 	parent, prev := node.Parent(), ast.Node(node)
 	cuts = append(cuts, len(all))
 	for k := 0; k+1 < len(cuts); k++ {
@@ -405,12 +425,12 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 		}
 		p := ast.NewParagraph()
 		for _, s := range all[cuts[k]+1 : cuts[k+1]] {
-			p.Lines().Append(s)
+			p.AppendSource(s)
 		}
-		parent.InsertAfter(parent, prev, p)
+		parent.InsertAfter(prev, p)
 		prev = p
 	}
-	node.Lines().SetSliced(0, cuts[0])
+	node.SetSource(all[:cuts[0]])
 }
 
 // tableGuard is goldmark's table paragraph transformer behind the guard's
@@ -445,7 +465,13 @@ func (st *tableGuardState) merge(o tableGuardState) {
 	st.cells.merge(o.cells)
 }
 
-var tableTransformer = extension.NewTableParagraphTransformer()
+// guardedTable registers the upstream paragraph transformer after the guard,
+// without the table AST transformer.
+type guardedTable struct{}
+
+func (guardedTable) ParserOptions(c *parser.Config) []parser.Option {
+	return extension.NewTableParser().ParserOptions(c)[:1]
+}
 
 func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.Context) {
 	st, _ := pc.Get(tableGuardKey).(*tableGuardState)
@@ -454,15 +480,15 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 		pc.Set(tableGuardKey, st)
 	}
 	src := reader.Source()
-	lines := node.Lines()
+	lines := node.Source()
 	exhausted := false
-	for i := 1; i < lines.Len(); i++ {
-		d := lines.At(i)
-		cols := delimiterColumns(d.Value(src))
+	for i := 1; i < len(lines); i++ {
+		d := lines[i]
+		cols := delimiterColumns(d.Bytes(src))
 		if cols == 0 {
 			continue
 		}
-		head := rowCells(value(lines.At(i-1), src), cols+1)
+		head := rowCells(value(lines[i-1], src), cols+1)
 		if head > cols {
 			break // goldmark reads no table of the paragraph
 		}
@@ -472,8 +498,8 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 			continue
 		}
 		padding := cols - head // goldmark adds a header row's missing cells too
-		for j := i + 1; j < lines.Len() && !exhausted; j++ {
-			padding += cols - rowCells(value(lines.At(j), src), cols)
+		for j := i + 1; j < len(lines) && !exhausted; j++ {
+			padding += cols - rowCells(value(lines[j], src), cols)
 			exhausted = st.padding+padding > maxTablePadding
 		}
 		if exhausted {
@@ -484,11 +510,10 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 		st.padding += padding
 		break
 	}
-	tableTransformer.Transform(node, reader, pc)
 }
 
 // value returns the bytes of s (its padding, a tab's columns, as spaces).
-func value(s text.Segment, src []byte) []byte { return s.Value(src) }
+func value(s text.Segment, src []byte) []byte { return s.Bytes(src) }
 
 // noDelimiter reads the delimiter row s as no delimiter row: its first byte
 // that is no space is read as "\\".
