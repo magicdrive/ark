@@ -409,3 +409,31 @@ func TestGuard_InlineCost64Bit(t *testing.T) {
 		t.Fatal("over-budget inline delimiters were not removed")
 	}
 }
+
+// TestGuard_InlineBlockCoverage checks the source-bearing blocks used by
+// goldmark's inline pass, including paragraphs nested in containers.
+func TestGuard_InlineBlockCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"paragraph", "*a*\n", 1},
+		{"heading", "# *a*\n", 1},
+		{"setext", "*a*\n===\n", 1},
+		{"list", "- *a*\n", 1},
+		{"quote", "> *a*\n", 1},
+		{"footnote", "[^a]: *a*\n", 1},
+		{"table", "| *a* |\n| --- |\n| *b* |\n", 2},
+		{"fence", "```\n*a*\n```\n", 0},
+		{"html", "<div> *a* </div>\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte(tc.src)
+			got := blocks(guardBlocks.Parse(src), src)
+			if len(got) != tc.want {
+				t.Fatalf("costed blocks: got %d, want %d", len(got), tc.want)
+			}
+		})
+	}
+}

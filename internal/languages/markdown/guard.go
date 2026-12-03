@@ -7,7 +7,6 @@ import (
 
 	"github.com/yuin/goldmark/v2/ast"
 	"github.com/yuin/goldmark/v2/extension"
-	extast "github.com/yuin/goldmark/v2/extension/ast"
 	"github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
@@ -158,14 +157,15 @@ func blocks(root ast.Node, buf []byte) []costed {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
-		switch n.(type) {
-		case *ast.Paragraph, *ast.Heading, *extast.TableCell:
-		default:
+		// Match goldmark's inline pass: every block with source segments.
+		// Visit children even when the parent has source of its own.
+		block, ok := n.(ast.BlockNode)
+		if !ok {
 			return ast.WalkContinue, nil
 		}
-		segs := n.(ast.BlockNode).Source()
+		segs := block.Source()
 		if len(segs) == 0 {
-			return ast.WalkSkipChildren, nil
+			return ast.WalkContinue, nil
 		}
 		k, l := 0, 0
 		for i := 0; i < len(segs); i++ {
@@ -180,7 +180,7 @@ func blocks(root ast.Node, buf []byte) []costed {
 		if k > 0 {
 			out = append(out, costed{segs: segs, start: segs[0].Start, cost: int64(k) * int64(l)})
 		}
-		return ast.WalkSkipChildren, nil
+		return ast.WalkContinue, nil
 	})
 	return out
 }
