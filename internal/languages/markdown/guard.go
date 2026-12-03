@@ -138,7 +138,7 @@ var guardBlocks = parser.New(
 
 // costed is a block whose inline content goldmark reads, and its cost.
 type costed struct {
-	segs  *text.Segments
+	segs  []text.Segment
 	start int
 	cost  int
 }
@@ -156,13 +156,13 @@ func blocks(root ast.Node, buf []byte) []costed {
 		default:
 			return ast.WalkContinue, nil
 		}
-		segs := n.Lines()
-		if segs.Len() == 0 {
+		segs := n.(ast.BlockNode).Source()
+		if len(segs) == 0 {
 			return ast.WalkSkipChildren, nil
 		}
 		k, l := 0, 0
-		for i := 0; i < segs.Len(); i++ {
-			s := segs.At(i)
+		for i := 0; i < len(segs); i++ {
+			s := segs[i]
 			for _, c := range buf[clamp(s.Start, len(buf)):clamp(s.Stop, len(buf))] {
 				if isDelimiter(c) {
 					k++
@@ -171,7 +171,7 @@ func blocks(root ast.Node, buf []byte) []costed {
 			l += s.Stop - s.Start
 		}
 		if k > 0 {
-			out = append(out, costed{segs: segs, start: segs.At(0).Start, cost: k * l})
+			out = append(out, costed{segs: segs, start: segs[0].Start, cost: k * l})
 		}
 		return ast.WalkSkipChildren, nil
 	})
@@ -216,7 +216,7 @@ func guard(src []byte) guarded {
 	// definitions bounded and read, their tables bounded (both rewrite buf
 	// as goldmark reads it).
 	pc := parser.NewContext()
-	bs := blocks(guardBlocks.Parse(text.NewReader(buf), parser.WithContext(pc)), buf)
+	bs := blocks(guardBlocks.Parse(buf, parser.WithContext(pc)), buf)
 	if r, ok := pc.Get(definitionSplitterKey).(*rewrite); ok {
 		g.defs = *r
 	}
@@ -242,8 +242,8 @@ func guard(src []byte) guarded {
 			}
 			total -= b.cost
 			first, last := len(buf), 0
-			for i := 0; i < b.segs.Len(); i++ {
-				s := b.segs.At(i)
+			for i := 0; i < len(b.segs); i++ {
+				s := b.segs[i]
 				start, stop := clamp(s.Start, len(buf)), clamp(s.Stop, len(buf))
 				first, last = min(first, start), max(last, stop)
 				for j := start; j < stop; j++ {
@@ -376,11 +376,11 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 		pc.Set(definitionSplitterKey, r)
 	}
 	src := reader.Source()
-	segs := node.Lines()
+	segs := node.Source()
 	var cuts []int // the lines read as blank
 	defs, lines, leading := 0, 0, false
-	for i := 0; i < segs.Len(); i++ {
-		s := segs.At(i)
+	for i := 0; i < len(segs); i++ {
+		s := segs[i]
 		start, stop := clamp(s.Start, len(src)), clamp(s.Stop, len(src))
 		j := start
 		for j < stop && (src[j] == ' ' || src[j] == '\t') {
@@ -409,7 +409,7 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 	if len(cuts) == 0 {
 		return
 	}
-	all := segs.Sliced(0, segs.Len())
+	all := segs
 	parent, prev := node.Parent(), ast.Node(node)
 	cuts = append(cuts, len(all))
 	for k := 0; k+1 < len(cuts); k++ {
@@ -418,12 +418,12 @@ func (definitionSplitter) Transform(node *ast.Paragraph, reader text.Reader, pc 
 		}
 		p := ast.NewParagraph()
 		for _, s := range all[cuts[k]+1 : cuts[k+1]] {
-			p.Lines().Append(s)
+			p.AppendSource(s)
 		}
-		parent.InsertAfter(parent, prev, p)
+		parent.InsertAfter(prev, p)
 		prev = p
 	}
-	node.Lines().SetSliced(0, cuts[0])
+	node.SetSource(all[:cuts[0]])
 }
 
 // tableGuard is goldmark's table paragraph transformer behind the guard's
@@ -467,15 +467,15 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 		pc.Set(tableGuardKey, st)
 	}
 	src := reader.Source()
-	lines := node.Lines()
+	lines := node.Source()
 	exhausted := false
-	for i := 1; i < lines.Len(); i++ {
-		d := lines.At(i)
-		cols := delimiterColumns(d.Value(src))
+	for i := 1; i < len(lines); i++ {
+		d := lines[i]
+		cols := delimiterColumns(d.Bytes(src))
 		if cols == 0 {
 			continue
 		}
-		head := rowCells(value(lines.At(i-1), src), cols+1)
+		head := rowCells(value(lines[i-1], src), cols+1)
 		if head > cols {
 			break // goldmark reads no table of the paragraph
 		}
@@ -485,8 +485,8 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 			continue
 		}
 		padding := cols - head // goldmark adds a header row's missing cells too
-		for j := i + 1; j < lines.Len() && !exhausted; j++ {
-			padding += cols - rowCells(value(lines.At(j), src), cols)
+		for j := i + 1; j < len(lines) && !exhausted; j++ {
+			padding += cols - rowCells(value(lines[j], src), cols)
 			exhausted = st.padding+padding > maxTablePadding
 		}
 		if exhausted {
@@ -501,7 +501,7 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 }
 
 // value returns the bytes of s (its padding, a tab's columns, as spaces).
-func value(s text.Segment, src []byte) []byte { return s.Value(src) }
+func value(s text.Segment, src []byte) []byte { return s.Bytes(src) }
 
 // noDelimiter reads the delimiter row s as no delimiter row: its first byte
 // that is no space is read as "\\".
