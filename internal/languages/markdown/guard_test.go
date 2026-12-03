@@ -8,11 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 // TestGuard_LeavesDocumentsAlone: the guard rewrites nothing of a written
@@ -127,7 +126,7 @@ func tableRow(n int, cell string) string { return "|" + strings.Repeat(cell+"|",
 func tablesOf(src string) []int {
 	g := guard([]byte(src))
 	var out []int
-	_ = ast.Walk(md.Parser().Parse(text.NewReader(g.src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(md.Parse(g.src), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if t, ok := n.(*extast.Table); ok && entering {
 			out = append(out, len(t.Alignments))
 		}
@@ -206,7 +205,7 @@ func TestGuard_TablePadding(t *testing.T) {
 // guard reads one, of the guard's columns, with the guard's cells in the
 // row (the others goldmark adds, with no text).
 func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
-	stock := goldmark.New(goldmark.WithExtensions(extension.Table))
+	stock := parser.New(parser.WithExtensions(extension.NewTableParser()))
 	heads := []string{"| a | b |", "a | b", "|a|b|c|", "a", "| a |", "|", "a\\|b | c", "`a\\|b` | c", "| a | b | c | d |", " | a | b | ", "a||b"}
 	delims := []string{"|---|---|", "--- | ---", "|:-|-:|:-:|", ":-", "-", "|-|", "--|--", "| - | - | - | - |", "-:|:-", " --- | --- ", "-||-", "-|-a", ":--:|", "- -|-", "-|-|-\t"}
 	rowsOf := []string{"| x | y |", "x", "", "|", "x | y | z | w", "x\\|y", "`x\\|y` | z", "|x|", "||", " x | y "}
@@ -220,7 +219,7 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				cols := delimiterColumns([]byte(d + "\n"))
 				guardTable := cols > 0 && rowCells([]byte(h+"\n"), cols+1) <= cols
 				var tables []*extast.Table
-				root := stock.Parser().Parse(text.NewReader([]byte(src)))
+				root := stock.Parse([]byte(src))
 				_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 					if t, ok := n.(*extast.Table); ok && entering {
 						tables = append(tables, t)
@@ -243,7 +242,7 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				body := tables[0].LastChild()
 				real := 0
 				for c := body.FirstChild(); c != nil; c = c.NextSibling() {
-					if c.Lines().Len() > 0 {
+					if len(c.(ast.BlockNode).Source()) > 0 {
 						real++
 					}
 				}
@@ -314,7 +313,7 @@ func TestGuard_Indentation(t *testing.T) {
 		b.WriteString(strings.Repeat("\t", i/2) + strings.Repeat(" ", 2*(i%2)) + "- [l](a.md)\n")
 	}
 	deepest := 0
-	_ = ast.Walk(md.Parser().Parse(text.NewReader(guard([]byte(b.String())).src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(md.Parse(guard([]byte(b.String())).src), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if _, ok := n.(*ast.ListItem); ok && entering {
 			d := 0
 			for p := n; p != nil; p = p.Parent() {
