@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 // The cost guard. goldmark's time (and memory) grows faster than its input
@@ -104,23 +104,36 @@ func (r *rewrite) merge(o rewrite) {
 
 // blockParsers are the block parsers of goldmark's reading of a document
 // (parse.go): CommonMark's and the footnote definitions'.
-func blockParsers() []util.PrioritizedValue {
-	return append(parser.DefaultBlockParsers(), util.Prioritized(extension.NewFootnoteBlockParser(), 999))
+func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
+	return []util.PrioritizedValue[parser.BlockParser]{
+		util.Prioritized[parser.BlockParser](parser.NewSetextHeadingParser(), 100),
+		util.Prioritized[parser.BlockParser](parser.NewThematicBreakParser(), 200),
+		util.Prioritized[parser.BlockParser](parser.NewListParser(), 300),
+		util.Prioritized[parser.BlockParser](parser.NewListItemParser(), 400),
+		util.Prioritized[parser.BlockParser](parser.NewCodeBlockParser(), 500),
+		util.Prioritized[parser.BlockParser](parser.NewATXHeadingParser(), 600),
+		util.Prioritized[parser.BlockParser](parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized[parser.BlockParser](parser.NewBlockquoteParser(), 800),
+		util.Prioritized[parser.BlockParser](parser.NewHTMLBlockParser(), 900),
+		util.Prioritized[parser.BlockParser](extension.NewFootnoteBlockParser(), 999),
+		util.Prioritized[parser.BlockParser](parser.NewParagraphParser(), 1000),
+	}
 }
 
 // paragraphTransformers are the paragraph transformers of goldmark's
-// reading of a document: the link reference definitions', then the
-// tables', behind tableGuard.
-func paragraphTransformers() []util.PrioritizedValue {
-	return append(parser.DefaultParagraphTransformers(), util.Prioritized(tableGuard{}, 200))
+// reading of a document: link reference definitions, then guarded tables.
+func paragraphTransformers() []util.PrioritizedValue[parser.ParagraphTransformer] {
+	return []util.PrioritizedValue[parser.ParagraphTransformer]{
+		util.Prioritized[parser.ParagraphTransformer](parser.LinkReferenceParagraphTransformer, 100),
+		util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 200),
+	}
 }
 
-// guardBlocks is the guard's parser: goldmark's reading of a document's
-// blocks, its definitions and tables (paragraphTransformers), with no
-// inline parsers, and definitionSplitter before the definitions are read.
-var guardBlocks = parser.NewParser(
+// guardBlocks deliberately registers no inline parsers.
+var guardBlocks = parser.New(
+	parser.WithDefaultParsers(false),
 	parser.WithBlockParsers(blockParsers()...),
-	parser.WithParagraphTransformers(append(paragraphTransformers(), util.Prioritized(definitionSplitter{}, 50))...),
+	parser.WithParagraphTransformers(append(paragraphTransformers(), util.Prioritized[parser.ParagraphTransformer](definitionSplitter{}, 50))...),
 )
 
 // costed is a block whose inline content goldmark reads, and its cost.
