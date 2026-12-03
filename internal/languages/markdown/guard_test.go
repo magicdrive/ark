@@ -128,7 +128,7 @@ func tablesOf(src string) []int {
 	var out []int
 	_ = ast.Walk(md.Parse(g.src), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if t, ok := n.(*extast.Table); ok && entering {
-			out = append(out, len(t.Alignments))
+			out = append(out, t.FirstChild().ChildCount())
 		}
 		return ast.WalkContinue, nil
 	})
@@ -233,8 +233,8 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				if !guardTable {
 					continue
 				}
-				if len(tables[0].Alignments) != cols {
-					t.Errorf("%q: %d columns, goldmark %d", src, cols, len(tables[0].Alignments))
+				if tables[0].FirstChild().ChildCount() != cols {
+					t.Errorf("%q: %d columns, goldmark %d", src, cols, tables[0].FirstChild().ChildCount())
 				}
 				if r == "" {
 					continue // no row: goldmark reads the blank line as the table's end

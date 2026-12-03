@@ -79,6 +79,7 @@ func newMarkdown() parser.Parser {
 		),
 		parser.WithParagraphTransformers(paragraphTransformers()...),
 		parser.WithExtensions(
+			guardedTable{},
 			extension.NewLinkifyParser(),
 			extension.NewStrikethroughParser(),
 			extension.NewTaskListItemParser(),
@@ -151,7 +152,13 @@ func parse(src []byte) *doc {
 		case *ast.HTMLBlock:
 			d.htmlIDs(n.Value.Segments(), src)
 		case *ast.RawHTML:
-			d.htmlIDs(n.Value.Segments(), src)
+			if !n.Value.IsOwned() {
+				var segments []text.Segment
+				for _, idx := range n.Value.Indices() {
+					segments = append(segments, text.Segment{Start: idx.Start, Stop: idx.Stop})
+				}
+				d.htmlIDs(segments, src)
+			}
 		}
 		return ast.WalkContinue, nil
 	})

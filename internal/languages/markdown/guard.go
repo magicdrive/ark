@@ -119,8 +119,11 @@ func commonMarkBlockParsers() []util.PrioritizedValue[parser.BlockParser] {
 	}
 }
 
-func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
-	return append(commonMarkBlockParsers(), util.Prioritized[parser.BlockParser](extension.NewFootnoteBlockParser(), 999))
+// footnoteBlocks registers only the block option of the upstream extension.
+type footnoteBlocks struct{}
+
+func (footnoteBlocks) ParserOptions(c *parser.Config) []parser.Option {
+	return extension.NewFootnoteParser().ParserOptions(c)[:1]
 }
 
 // paragraphTransformers are the paragraph transformers of goldmark's
@@ -128,14 +131,15 @@ func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
 func paragraphTransformers() []util.PrioritizedValue[parser.ParagraphTransformer] {
 	return []util.PrioritizedValue[parser.ParagraphTransformer]{
 		util.Prioritized[parser.ParagraphTransformer](parser.LinkReferenceParagraphTransformer, 100),
-		util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 200),
+		util.Prioritized[parser.ParagraphTransformer](tableGuard{}, 199),
 	}
 }
 
 // guardBlocks deliberately registers no inline parsers.
 var guardBlocks = parser.New(
 	parser.WithDefaultParsers(false),
-	parser.WithBlockParsers(blockParsers()...),
+	parser.WithBlockParsers(commonMarkBlockParsers()...),
+	parser.WithExtensions(footnoteBlocks{}, guardedTable{}),
 	parser.WithParagraphTransformers(append(paragraphTransformers(), util.Prioritized[parser.ParagraphTransformer](definitionSplitter{}, 50))...),
 )
 
@@ -155,7 +159,7 @@ func blocks(root ast.Node, buf []byte) []costed {
 			return ast.WalkContinue, nil
 		}
 		switch n.(type) {
-		case *ast.Paragraph, *ast.Heading, *ast.TextBlock, *extast.TableCell:
+		case *ast.Paragraph, *ast.Heading, *extast.TableCell:
 		default:
 			return ast.WalkContinue, nil
 		}
@@ -461,7 +465,13 @@ func (st *tableGuardState) merge(o tableGuardState) {
 	st.cells.merge(o.cells)
 }
 
-var tableTransformer = extension.NewTableParagraphTransformer()
+// guardedTable registers the upstream paragraph transformer after the guard,
+// without the table AST transformer.
+type guardedTable struct{}
+
+func (guardedTable) ParserOptions(c *parser.Config) []parser.Option {
+	return extension.NewTableParser().ParserOptions(c)[:1]
+}
 
 func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.Context) {
 	st, _ := pc.Get(tableGuardKey).(*tableGuardState)
@@ -500,7 +510,6 @@ func (tableGuard) Transform(node *ast.Paragraph, reader text.Reader, pc parser.C
 		st.padding += padding
 		break
 	}
-	tableTransformer.Transform(node, reader, pc)
 }
 
 // value returns the bytes of s (its padding, a tab's columns, as spaces).
