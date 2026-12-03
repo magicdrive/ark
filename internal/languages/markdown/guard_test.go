@@ -239,15 +239,26 @@ func TestTableGuard_ReadsAsGoldmark(t *testing.T) {
 				if r == "" {
 					continue // no row: goldmark reads the blank line as the table's end
 				}
-				body := tables[0].LastChild()
+				body, ok := tables[0].LastChild().(*extast.TableBody)
+				if !ok || body.ChildCount() != 1 {
+					t.Errorf("%q: expected one table body row", src)
+					continue
+				}
+				row, ok := body.FirstChild().(*extast.TableRow)
+				if !ok {
+					t.Errorf("%q: expected table row", src)
+					continue
+				}
 				real := 0
-				for c := body.FirstChild(); c != nil; c = c.NextSibling() {
-					if len(c.(ast.BlockNode).Source()) > 0 {
+				for c := row.FirstChild(); c != nil; c = c.NextSibling() {
+					// v2 assigns a source position to real cells (including
+					// empty cells), but not to synthetic padding cells.
+					if c.Pos() >= len(h)+len(d)+2 {
 						real++
 					}
 				}
-				if got := rowCells([]byte(r+"\n"), cols); got != real || body.ChildCount() != cols {
-					t.Errorf("%q: row cells %d, goldmark %d of %d", src, got, real, body.ChildCount())
+				if got := rowCells([]byte(r+"\n"), cols); got != real || row.ChildCount() != cols {
+					t.Errorf("%q: row cells %d, goldmark %d of %d", src, got, real, row.ChildCount())
 				}
 			}
 		}
