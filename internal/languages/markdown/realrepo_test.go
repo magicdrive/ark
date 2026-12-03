@@ -51,7 +51,7 @@ func TestCorpus_Measure(t *testing.T) {
 	var total, slowest time.Duration
 	var slowFile string
 	var slowSize int
-	var maxBlock, maxFile int
+	var maxBlock, maxFile int64
 	var maxBlockFile, maxFileFile string
 	for _, f := range files {
 		src, err := os.ReadFile(f)
@@ -109,7 +109,7 @@ func TestCorpus_Measure(t *testing.T) {
 
 // guardCosts returns the largest block cost and the file's cost, as the
 // guard computes them.
-func guardCosts(src []byte) (block, file int) {
+func guardCosts(src []byte) (block, file int64) {
 	g := guard(src)
 	return g.maxBlock, g.total
 }

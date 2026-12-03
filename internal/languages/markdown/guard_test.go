@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -369,4 +370,42 @@ func outline(depth int) string {
 		b.WriteString(strings.Repeat("    ", i) + "- [item](a.md)\n")
 	}
 	return b.String()
+}
+
+// TestGuard_ExtensionOptions pins the upstream option layout relied on by
+// the block-only and guarded-table adapters.
+func TestGuard_ExtensionOptions(t *testing.T) {
+	cfg := &parser.Config{}
+	footnote := extension.NewFootnoteParser().ParserOptions(cfg)
+	table := extension.NewTableParser().ParserOptions(cfg)
+	for _, tc := range []struct {
+		name string
+		options []parser.Option
+		want []string
+	}{
+		{"footnote", footnote, []string{"withBlockParsers", "withInlineParsers"}},
+		{"table", table, []string{"withParagraphTransformers", "withASTTransformers"}},
+	} {
+		if len(tc.options) != len(tc.want) {
+			t.Fatalf("%s: got %d options, want %d", tc.name, len(tc.options), len(tc.want))
+		}
+		for i, opt := range tc.options {
+			if got := reflect.TypeOf(opt).Elem().Name(); got != tc.want[i] {
+				t.Errorf("%s option %d: got %s, want %s", tc.name, i, got, tc.want[i])
+			}
+		}
+	}
+}
+
+// TestGuard_InlineCost64Bit exercises a cost above MaxInt32 without
+// invoking the expensive inline parser on the original input.
+func TestGuard_InlineCost64Bit(t *testing.T) {
+	src := []byte(strings.Repeat("*a", 50000))
+	g := guard(src)
+	if g.total != 5000000000 || g.maxBlock != g.total {
+		t.Fatalf("cost: total %d, max %d", g.total, g.maxBlock)
+	}
+	if g.inline.n != 1 || bytes.Contains(g.src, []byte("*")) {
+		t.Fatal("over-budget inline delimiters were not removed")
+	}
 }

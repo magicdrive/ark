@@ -77,7 +77,7 @@ type guarded struct {
 	tables     tableGuardState
 	inline     rewrite
 
-	maxBlock, total int // the costliest block's and the file's inline cost, before any rewrite
+	maxBlock, total int64 // the costliest block's and the file's inline cost, before any rewrite
 }
 
 type rewrite struct {
@@ -147,7 +147,7 @@ var guardBlocks = parser.New(
 type costed struct {
 	segs  []text.Segment
 	start int
-	cost  int
+	cost  int64
 }
 
 // blocks returns the blocks of root whose inline content goldmark reads,
@@ -178,7 +178,7 @@ func blocks(root ast.Node, buf []byte) []costed {
 			l += s.Stop - s.Start
 		}
 		if k > 0 {
-			out = append(out, costed{segs: segs, start: segs[0].Start, cost: k * l})
+			out = append(out, costed{segs: segs, start: segs[0].Start, cost: int64(k) * int64(l)})
 		}
 		return ast.WalkSkipChildren, nil
 	})
@@ -230,7 +230,7 @@ func guard(src []byte) guarded {
 	if st, ok := pc.Get(tableGuardKey).(*tableGuardState); ok {
 		g.tables = *st
 	}
-	total := 0
+	var total int64
 	for _, b := range bs {
 		total += b.cost
 		g.maxBlock = max(g.maxBlock, b.cost)
