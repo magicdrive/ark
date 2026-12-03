@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	extast "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -65,25 +64,27 @@ type doc struct {
 // its state is in the parser.Context of each parse.
 var md = newMarkdown()
 
-func newMarkdown() goldmark.Markdown {
-	inline := parser.DefaultInlineParsers()
-	for i, v := range inline {
-		if ip, ok := v.Value.(parser.InlineParser); ok && string(ip.Trigger()) == "![]" {
-			inline[i].Value = &linkEnds{ip}
-		}
-	}
-	// GFM's extensions (extension.GFM) but its tables, read through the
-	// cost guard's tableGuard (guard.go): the guard has already rewritten
-	// what it bounds, so it rewrites nothing more here. Not goldmark's table
-	// AST transformer: it only splits a code span at an escaped "|" for
-	// rendering, nothing Ark reads, and it scans the whole document's
-	// escapes for each such cell (quadratic: a 1 MiB file took minutes).
-	p := parser.NewParser(
-		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-		parser.WithInlineParsers(inline...),
+func newMarkdown() parser.Parser {
+	// Register CommonMark explicitly so the wrapped link parser and guarded
+	// table transformer are the only implementations at their priorities.
+	return parser.New(
+		parser.WithDefaultParsers(false),
+		parser.WithBlockParsers(commonMarkBlockParsers()...),
+		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](parser.NewCodeSpanParser(), 100),
+			util.Prioritized[parser.InlineParser](&linkEnds{parser.NewLinkParser()}, 200),
+			util.Prioritized[parser.InlineParser](parser.NewAutoLinkParser(), 300),
+			util.Prioritized[parser.InlineParser](parser.NewRawHTMLParser(), 400),
+			util.Prioritized[parser.InlineParser](parser.NewEmphasisParser(), 500),
+		),
 		parser.WithParagraphTransformers(paragraphTransformers()...),
+		parser.WithExtensions(
+			extension.NewLinkifyParser(),
+			extension.NewStrikethroughParser(),
+			extension.NewTaskListItemParser(),
+			extension.NewFootnoteParser(),
+		),
 	)
-	return goldmark.New(goldmark.WithParser(p), goldmark.WithExtensions(extension.Linkify, extension.Strikethrough, extension.TaskList, extension.Footnote))
 }
 
 var endsKey = parser.NewContextKey()
@@ -117,7 +118,7 @@ func (l *linkEnds) CloseBlock(parent ast.Node, block text.Reader, pc parser.Cont
 // document.
 func parse(src []byte) *doc {
 	pc := parser.NewContext()
-	root := md.Parser().Parse(text.NewReader(src), parser.WithContext(pc))
+	root := md.Parse(src, parser.WithContext(pc))
 	ends, _ := pc.Get(endsKey).(map[ast.Node]int)
 	d := &doc{}
 	if st, ok := pc.Get(tableGuardKey).(*tableGuardState); ok {

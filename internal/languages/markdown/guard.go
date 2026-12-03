@@ -104,7 +104,7 @@ func (r *rewrite) merge(o rewrite) {
 
 // blockParsers are the block parsers of goldmark's reading of a document
 // (parse.go): CommonMark's and the footnote definitions'.
-func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
+func commonMarkBlockParsers() []util.PrioritizedValue[parser.BlockParser] {
 	return []util.PrioritizedValue[parser.BlockParser]{
 		util.Prioritized[parser.BlockParser](parser.NewSetextHeadingParser(), 100),
 		util.Prioritized[parser.BlockParser](parser.NewThematicBreakParser(), 200),
@@ -115,9 +115,12 @@ func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
 		util.Prioritized[parser.BlockParser](parser.NewFencedCodeBlockParser(), 700),
 		util.Prioritized[parser.BlockParser](parser.NewBlockquoteParser(), 800),
 		util.Prioritized[parser.BlockParser](parser.NewHTMLBlockParser(), 900),
-		util.Prioritized[parser.BlockParser](extension.NewFootnoteBlockParser(), 999),
 		util.Prioritized[parser.BlockParser](parser.NewParagraphParser(), 1000),
 	}
+}
+
+func blockParsers() []util.PrioritizedValue[parser.BlockParser] {
+	return append(commonMarkBlockParsers(), util.Prioritized[parser.BlockParser](extension.NewFootnoteBlockParser(), 999))
 }
 
 // paragraphTransformers are the paragraph transformers of goldmark's
