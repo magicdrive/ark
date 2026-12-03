@@ -379,9 +379,9 @@ func TestGuard_ExtensionOptions(t *testing.T) {
 	footnote := extension.NewFootnoteParser().ParserOptions(cfg)
 	table := extension.NewTableParser().ParserOptions(cfg)
 	for _, tc := range []struct {
-		name string
+		name    string
 		options []parser.Option
-		want []string
+		want    []string
 	}{
 		{"footnote", footnote, []string{"withBlockParsers", "withInlineParsers"}},
 		{"table", table, []string{"withParagraphTransformers", "withASTTransformers"}},
