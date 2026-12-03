@@ -181,6 +181,6 @@ symbol /dup kind=key qualified="config/broken.yml#2/dup" parent="config/broken.y
 ## imports
 ## identity_only
 ## diagnostics
-diag error code=yaml_syntax "yaml: did not find expected node content" @config/broken.yml:3:1-4:1
+diag error code=yaml_syntax "yaml: did not find expected node content" @config/broken.yml:4:1-5:1
 diag warning code=yaml_duplicate_key "the key \"dup\" is stated twice in one mapping" @config/broken.yml:7:1-7:4
 
