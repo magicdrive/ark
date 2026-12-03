@@ -188,7 +188,7 @@ edge .github/workflows/reusable.yml::publish -contains-> .github/workflows/reusa
 edge .github/workflows/reusable.yml::publish::./.github/actions/setup -calls-> .github/actions/setup confidence=strong evidence=[confidence_cap:the reference's evidence permits at most strong; qualified_identity:".github/actions/setup" is declared at .github/actions/setup/action.yml]
 edge config/app.yaml#/development -references-> config/app.yaml#&defaults confidence=exact evidence=[qualified_identity:"config/app.yaml#&defaults" is declared at config/app.yaml]
 ## diagnostics
-diag error code=yaml_syntax "yaml: did not find expected node content" @config/broken.yml:3:1-4:1
+diag error code=yaml_syntax "yaml: did not find expected node content" @config/broken.yml:4:1-5:1
 diag warning code=yaml_duplicate_key "the key \"dup\" is stated twice in one mapping" @config/broken.yml:7:1-7:4
 diag warning code=actions_needs_cycle "the job \"second\" needs itself through its needs: GitHub does not run the workflow" @.github/workflows/anchors.yaml:8:3-8:9
 diag warning code=actions_needs_cycle "the job \"third\" needs itself through its needs: GitHub does not run the workflow" @.github/workflows/anchors.yaml:12:3-12:8
