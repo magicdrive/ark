@@ -17,6 +17,7 @@ func FuzzExtractYAML(f *testing.F) {
 	for _, s := range []string{
 		"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/x\n",
 		"on: [push]\njobs:\n  a: &j {runs-on: x, steps: &s [{run: x}]}\n  b: {needs: [a], steps: *s}\n  c: *j\n",
+		"jobs: {a: {steps: [{uses: /@ref}]}}\n",
 		"runs:\n  using: composite\n  steps:\n    - uses: ./x\n",
 		"a: &a [*a]\nb: *a\n<<: *a\n",
 		"%YAML 1.2\n---\na: 1\n...\n---\nb: |\n  x\n  # y\n\n# z\nc: 'q''q'\n",
