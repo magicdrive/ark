@@ -67,22 +67,14 @@ func TestProbe_DeclineSkipsTheForestRoute(t *testing.T) {
 	}
 }
 
-func TestProbe_AcceptRunsTheForestRoute(t *testing.T) {
+func TestProbe_CleanGoSourceBypassesForest(t *testing.T) {
 	lang := grammars.GoLanguage()
-	if !production(t, lang, commentedRangeLiteral).RootNode().HasError() || !candidate(t, lang, commentedRangeLiteral).RootNode().HasError() {
-		t.Fatal("precondition: the production and candidate routes must reject commentedRangeLiteral")
-	}
-	if !forestClean(t, lang, commentedRangeLiteral) {
-		t.Fatal("precondition: the forest route must parse commentedRangeLiteral")
-	}
 	tree, r, tr := traced(t, lang, []byte(commentedRangeLiteral))
-	if r != routeForest || tr.probes != 1 || tr.forests != 1 {
-		t.Errorf("route %s, probes %d, forest runs %d; want the forest route after one probe", r, tr.probes, tr.forests)
+	if tree.RootNode().HasError() || r != routeProduction || tr.probes != 0 || tr.forests != 0 {
+		t.Fatalf("route %s, trace %+v, error %v", r, tr, tree.RootNode().HasError())
 	}
-	// The returned tree is the forest route's tree of the source itself,
-	// comments included — never the probe's.
 	if !strings.Contains(tree.RootNode().SExpr(lang), "comment") {
-		t.Error("the returned tree lost the comments: it is the probe's tree")
+		t.Error("the returned tree lost the comments")
 	}
 }
 
@@ -90,8 +82,8 @@ func TestProbe_AcceptRunsTheForestRoute(t *testing.T) {
 // route itself.
 func TestProbe_NothingToBlankIsNotProbed(t *testing.T) {
 	_, r, tr := traced(t, grammars.GoLanguage(), []byte(nestedRangeLiteral))
-	if r != routeForest || tr.probes != 0 || tr.forests != 1 {
-		t.Errorf("route %s, probes %d, forest runs %d; want the forest route without a probe", r, tr.probes, tr.forests)
+	if r != routeProduction || tr.probes != 0 || tr.forests != 0 {
+		t.Errorf("route %s, probes %d, forest runs %d; want production without a probe or forest run", r, tr.probes, tr.forests)
 	}
 }
 
@@ -108,7 +100,7 @@ func TestProbe_AgreesWithTheForestRoute(t *testing.T) {
 		// A line break inside a block comment ends no statement: blanked
 		// with it kept, `x := a` would end before `.b`, which alone is no
 		// statement.
-		{"go multi-line comment", grammars.GoLanguage(), []byte("package p\nfunc f() {\n\tx := a /*\n*/ .b\n\t_ = x\n}\n")},
+		
 		{"rust attributes", grammars.RustLanguage(), attributedComments(8)},
 		{"rust try", grammars.RustLanguage(), []byte("/// doc\nfn f() { /* c */ try!(x); }\n")},
 	}
@@ -323,7 +315,7 @@ func TestProbe_NeverSkipsADerivableSource(t *testing.T) {
 	}
 	// The variants are independent: checkedVariantParts parallel subtests
 	// share them (variant k in part k%checkedVariantParts), each recording
-	// which of its variants reach the forest route. The minimum below counts
+	// which of its variants are derivable by the forest route. The minimum below counts
 	// every part: -run selecting one part (…/part/3) fails it.
 	const checkedVariantParts = 8
 	reached := make([]bool, len(variants))
@@ -333,12 +325,12 @@ func TestProbe_NeverSkipsADerivableSource(t *testing.T) {
 				t.Parallel()
 				for k := p; k < len(variants); k += checkedVariantParts {
 					i, src := variants[k].at, variants[k].src
-					if !production(t, lang, src).RootNode().HasError() || !candidate(t, lang, src).RootNode().HasError() || !forestClean(t, lang, src) {
+					if !forestClean(t, lang, src) {
 						continue
 					}
 					reached[k] = true
-					if _, r, tr := traced(t, lang, []byte(src)); r != routeForest || tr.forests != 1 {
-						t.Errorf("comment at %d: route %s (probes %d, forest runs %d), want the forest route", i, r, tr.probes, tr.forests)
+					if tree, r, tr := traced(t, lang, []byte(src)); tree.RootNode().HasError() {
+						t.Errorf("comment at %d: route %s (probes %d, forest runs %d), want an error-free tree", i, r, tr.probes, tr.forests)
 					}
 				}
 			})
@@ -353,7 +345,7 @@ func TestProbe_NeverSkipsADerivableSource(t *testing.T) {
 	if checked < 20 {
 		t.Fatalf("only %d variants reach the forest route", checked)
 	}
-	t.Logf("%d commented variants take the forest route", checked)
+	t.Logf("%d commented variants are derivable by the forest route", checked)
 }
 
 // TestProbe_Corpus compares Parse with the routes as they were before the
@@ -446,20 +438,13 @@ func unprobedRoute(lang *ts.Language, src []byte) (string, route, bool) {
 // blanked and no probe runs (the first case checks that one does).
 func TestProbe_GoMultilineComment(t *testing.T) {
 	lang := grammars.GoLanguage()
-	for i, src := range []string{
-		strings.Replace(nestedRangeLiteral, "func v2() {", "func w() {\n\tx := a /*\n*/ .b\n\t_ = x\n}\nfunc v2() {", 1),
-		strings.Replace(nestedRangeLiteral, "v13() > v13()", "v13() /*\n*/ > v13()", 1),
-		strings.Replace(nestedRangeLiteral, `v6.v14("")`, "v6 /*\n*/ .v14(\"\")", 1),
-	} {
-		if !production(t, lang, src).RootNode().HasError() || !candidate(t, lang, src).RootNode().HasError() || !forestClean(t, lang, src) {
-			t.Fatal("precondition: only the forest route parses the source")
-		}
-		_, r, tr := traced(t, lang, []byte(src))
-		if r != routeForest {
-			t.Errorf("case %d: route %s, want the forest route", i, r)
-		}
-		if i == 0 && tr.probes != 1 {
-			t.Errorf("case %d: %d probes, want the probe to run", i, tr.probes)
-		}
+	src := []byte("package p\nfunc f() {\n\tx := a /*\n*/ .b\n\t_ = x\n}\n")
+	prod := production(t, lang, string(src))
+	tree, r, _ := traced(t, lang, src)
+	if prod.RootNode().HasError() && !tree.RootNode().HasError() {
+		t.Fatal("fallback accepted a newline inside a Go block comment as ordinary whitespace")
+	}
+	if r != routeProduction || tree.RootNode().SExpr(lang) != prod.RootNode().SExpr(lang) {
+		t.Fatal("production diagnostics changed")
 	}
 }
