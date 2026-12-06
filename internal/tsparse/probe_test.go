@@ -96,11 +96,7 @@ func TestProbe_AgreesWithTheForestRoute(t *testing.T) {
 		src  []byte
 	}{
 		{"go forest", grammars.GoLanguage(), []byte(commentedRangeLiteral)},
-		{"go invalid", grammars.GoLanguage(), []byte("package app\n// c\nfunc Broken( { /* c */\n")},
-		// A line break inside a block comment ends no statement: blanked
-		// with it kept, `x := a` would end before `.b`, which alone is no
-		// statement.
-		
+		{"go invalid", grammars.GoLanguage(), []byte("package app\n// c\nfunc Good() {}\nfunc Broken( { /* c */\n")},
 		{"rust attributes", grammars.RustLanguage(), attributedComments(8)},
 		{"rust try", grammars.RustLanguage(), []byte("/// doc\nfn f() { /* c */ try!(x); }\n")},
 	}
@@ -108,6 +104,15 @@ func TestProbe_AgreesWithTheForestRoute(t *testing.T) {
 		prod := production(t, c.lang, string(c.src))
 		blanked, ok := blankComments(c.lang, probeComments[c.lang.Name], prod.RootNode(), c.src)
 		if !ok {
+			if c.lang.Name == "go" && prod.RootNode().HasError() {
+				// Error recovery can hide all comments; the probe must then
+				// allow the original forest parse without blanking anything.
+				var tr routeTrace
+				if !forestCanDerive(c.lang, prod, c.src, &tr) || tr.probes != 0 {
+					t.Fatalf("%s: missing comments must bypass the probe", c.name)
+				}
+				continue
+			}
 			t.Fatalf("%s: precondition: a comment to blank", c.name)
 		}
 		if got, want := forestClean(t, c.lang, string(blanked)), forestClean(t, c.lang, string(c.src)); got != want {
