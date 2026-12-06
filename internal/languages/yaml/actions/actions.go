@@ -640,6 +640,11 @@ func (x *extractor) steps(a at, parent string, v *yaml.Node) {
 		default:
 			key = "step"
 		}
+		// Malformed uses (e.g. /@ref) can lose the entire name when
+		// stripping the ref and trailing slash. Keep a nonempty identity.
+		if !yamldoc.IsName(key) {
+			key = "step"
+		}
 		// The n-th step of a key is "<key>#n" — the next n no step's own
 		// key ("foo#2" written as a name) has taken.
 		local := key
