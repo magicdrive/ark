@@ -228,7 +228,7 @@ func TestParse_ReturnedTreeSurvivesLaterParses(t *testing.T) {
 	}
 }
 
-// --- gotreesitter v0.56.0 route behavior (the dependency gate) ---
+// --- gotreesitter v0.59.0 route behavior (the dependency gate) ---
 //
 // These pin which route each known input takes. A failure after a
 // gotreesitter upgrade means route behavior changed: re-measure the fallback
@@ -254,41 +254,45 @@ func forestClean(t *testing.T, lang *ts.Language, src string) bool {
 	return !tree.RootNode().HasError()
 }
 
-func TestRoute_NestedRangeTakesTheCandidateRoute(t *testing.T) {
+func TestRoute_NestedRangeProductionIsKept(t *testing.T) {
 	lang := grammars.GoLanguage()
-	if !production(t, lang, nestedRange).RootNode().HasError() {
-		t.Fatal("precondition: the production route must reject nestedRange")
+	prod := production(t, lang, nestedRange).RootNode()
+	if prod.HasError() {
+		t.Fatal("v0.59.0 production route must parse the regression fixture")
 	}
-	if candidate(t, lang, nestedRange).RootNode().HasError() {
-		t.Fatal("precondition: the candidate route must parse nestedRange")
+	if r := routeOf(t, lang, nestedRange); r != routeProduction {
+		t.Errorf("route %s, want %s", r, routeProduction)
 	}
-	if r := routeOf(t, lang, nestedRange); r != routeCandidate {
-		t.Errorf("route %s, want %s", r, routeCandidate)
+	if got := parse(t, lang, nestedRange).RootNode().SExpr(lang); got != prod.SExpr(lang) {
+		t.Fatal("production tree was replaced")
 	}
 }
 
-func TestRoute_RangeAndLiteralIndexTakesTheForestRoute(t *testing.T) {
+func TestRoute_RangeAndLiteralIndexProductionIsKept(t *testing.T) {
 	lang := grammars.GoLanguage()
-	if !production(t, lang, nestedRangeLiteral).RootNode().HasError() || !candidate(t, lang, nestedRangeLiteral).RootNode().HasError() {
-		t.Fatal("precondition: the production and candidate routes must reject nestedRangeLiteral")
+	prod := production(t, lang, nestedRangeLiteral).RootNode()
+	if prod.HasError() {
+		t.Fatal("v0.59.0 production route must parse the regression fixture")
 	}
-	if !forestClean(t, lang, nestedRangeLiteral) {
-		t.Fatal("precondition: the forest route must parse nestedRangeLiteral")
+	if r := routeOf(t, lang, nestedRangeLiteral); r != routeProduction {
+		t.Errorf("route %s, want %s", r, routeProduction)
 	}
-	if r := routeOf(t, lang, nestedRangeLiteral); r != routeForest {
-		t.Errorf("route %s, want %s", r, routeForest)
+	if got := parse(t, lang, nestedRangeLiteral).RootNode().SExpr(lang); got != prod.SExpr(lang) {
+		t.Fatal("production tree was replaced")
 	}
 }
 
-func TestRoute_DifferentCleanCandidateIsNotTaken(t *testing.T) {
+func TestRoute_ProductionIsKept(t *testing.T) {
 	lang := grammars.GoLanguage()
 	prod := production(t, lang, candidateOnly).RootNode()
-	cand := candidate(t, lang, candidateOnly).RootNode()
-	if prod.HasError() || cand.HasError() || prod.SExpr(lang) == cand.SExpr(lang) {
-		t.Fatal("precondition: both routes must parse candidateOnly cleanly, into different trees")
+	if prod.HasError() {
+		t.Fatal("v0.59.0 production route must parse the regression fixture")
 	}
 	if r := routeOf(t, lang, candidateOnly); r != routeProduction {
 		t.Errorf("route %s, want %s", r, routeProduction)
+	}
+	if got := parse(t, lang, candidateOnly).RootNode().SExpr(lang); got != prod.SExpr(lang) {
+		t.Fatal("production tree was replaced")
 	}
 }
 
