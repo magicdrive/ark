@@ -493,13 +493,13 @@ jobs:
             .github/ci/cache-keys/release-snapshot
 
       - name: Check the Hephaestus configuration
-        uses: magicdrive/hephaestus@97e0a978588918853d65886b594ee34df368f022 # v1.5.1
+        uses: magicdrive/hephaestus@563b1727523193ebee51f5322ca9d53996f77319 # v1.5.2
         with:
           command: check
           github-token: ""
 
       - name: Build, archive and checksum a snapshot
-        uses: magicdrive/hephaestus@97e0a978588918853d65886b594ee34df368f022 # v1.5.1
+        uses: magicdrive/hephaestus@563b1727523193ebee51f5322ca9d53996f77319 # v1.5.2
         with:
           command: run
           stages: build,archive,checksum
