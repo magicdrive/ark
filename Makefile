@@ -125,7 +125,7 @@ bench:
 HEPHAESTUS_VERSION ?= v1.5.2
 HEPHAESTUS ?= go run github.com/magicdrive/hephaestus@$(HEPHAESTUS_VERSION)
 # renovate: datasource=go depName=golang.org/x/vuln
-GOVULNCHECK_VERSION = v1.10.0
+GOVULNCHECK_VERSION = v1.11.0
 # renovate: datasource=go depName=github.com/rhysd/actionlint
 ACTIONLINT_VERSION = v1.7.12
 
