@@ -3,6 +3,7 @@ package markdown
 import (
 	"context"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,6 +85,22 @@ func TestPerformance_Linear(t *testing.T) {
 		t.Logf("%-20s %7d bytes %8v   %7d bytes %8v   x%.1f", name, len(small), ts, len(large), tl, float64(tl)/float64(ts))
 		if tl > 10*ts && tl > 200*time.Millisecond {
 			t.Errorf("%s: %v for %d bytes, %v for %d: not linear", name, ts, len(small), tl, len(large))
+			// Diagnose the failing scale without changing the pass criterion.
+			for _, src := range [][]byte{small, large} {
+				runtime.GC()
+				start := time.Now()
+				g := guard(src)
+				guardTime := time.Since(start)
+				start = time.Now()
+				d := parse(g.src)
+				parseTime := time.Since(start)
+				e := newExtractor(source.FileID("a.md"), src)
+				start = time.Now()
+				for _, l := range d.links {
+					e.link(l)
+				}
+				t.Logf("diagnostic: %d bytes, %d links, guard=%v parse=%v link extraction=%v", len(src), len(d.links), guardTime, parseTime, time.Since(start))
+			}
 		}
 	}
 }
@@ -92,6 +109,8 @@ func best(src []byte) time.Duration {
 	p := NewProvider()
 	d := time.Duration(1 << 62)
 	for range 3 {
+		// Start each sample with a collected heap, outside the timed region.
+		runtime.GC()
 		start := time.Now()
 		_, _ = p.Extract(context.Background(), source.FileID("a.md"), src)
 		d = min(d, time.Since(start))
