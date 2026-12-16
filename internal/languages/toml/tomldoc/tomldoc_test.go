@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,6 +224,8 @@ func TestParse_Linear(t *testing.T) {
 func timeParse(s string) time.Duration {
 	best := time.Hour
 	for i := 0; i < 3; i++ {
+		// Start each sample with a collected heap, outside the timed region.
+		runtime.GC()
 		start := time.Now()
 		Parse([]byte(s))
 		if d := time.Since(start); d < best {
