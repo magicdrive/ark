@@ -3,6 +3,7 @@ package markdown
 import (
 	"context"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,6 +93,8 @@ func best(src []byte) time.Duration {
 	p := NewProvider()
 	d := time.Duration(1 << 62)
 	for range 3 {
+		// Start each sample with a collected heap, outside the timed region.
+		runtime.GC()
 		start := time.Now()
 		_, _ = p.Extract(context.Background(), source.FileID("a.md"), src)
 		d = min(d, time.Since(start))
