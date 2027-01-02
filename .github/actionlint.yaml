@@ -1,0 +1,6 @@
+# GitHub-hosted Ubuntu 26.04 is available, but actionlint v1.7.12
+# does not yet recognize its label. Remove this compatibility entry
+# once the pinned actionlint version supports it natively.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
